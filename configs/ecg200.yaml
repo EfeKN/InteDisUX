@@ -1,0 +1,66 @@
+# Main experiment: ECG200 with CNN and LSTM-FCN.
+# Every value that the paper leaves unspecified is marked with "[our choice]".
+
+experiment:
+  name: ecg200
+  output_dir: results/ecg200
+  figures_dir: res
+  make_figures: false          # result figures are not part of the report for now
+  device: auto                 # auto | cpu | cuda
+  seeds: [0, 1, 2]             # [our choice]
+
+data:
+  root: data/raw
+  datasets: [ECG200]
+  url_template: "https://www.timeseriesclassification.com/aeon-toolkit/{name}.zip"
+  z_normalize: true            # per series [our choice]
+  val_fraction: 0.2            # stratified split of the train set [our choice]
+  max_test_instances: null     # null = whole test set
+
+models: [cnn, lstmfcn]
+
+model_params:
+  cnn:
+    channels: 64
+    kernel_size: 3
+    n_layers: 3
+  lstmfcn:
+    lstm_cells: 8
+    lstm_dropout: 0.8
+    dimension_shuffle: true    # as in Karim et al.; the LIMESegment repo does not shuffle the LSTM input
+
+train:                         # [our choice] for all of these
+  lr: 0.001
+  batch_size: 16
+  max_epochs: 200
+  patience: 50                 # early stopping on validation loss
+
+explain:
+  methods: [neves, guilleme, limesegment, sigsegment, dissigsegment, intedisux]
+
+  ig:                          # [our choice]
+    steps: 50
+    baseline: zero             # zero | train_mean
+    target: predicted          # predicted | ground_truth
+
+  intedisux:
+    ns: 10                     # initial number of segments [our choice]
+    min_segments: 2            # [our choice]
+    distance: values           # values | time_value | relative_time_value [our choice]
+    gain_tolerance: 1.0e-7     # gains above -tolerance count as non-negative
+
+  limesegment:
+    change_points: 2           # paper: 2 change points = 3 segments (repo default is 3)
+    window_fraction: 0.2       # window = T * fraction (repo default T/5)
+    n_samples: 100
+    stft_nperseg: 40
+
+  lime_equal:                  # Neves and Guilleme baselines
+    n_segments: 10
+    n_samples: 100
+
+evaluation:
+  noise_std: 0.1               # robustness noise, as in the LIMESegment code
+
+sweep:
+  ns_values: [4, 5, 6, 7, 8, 9, 10, 11, 12]
