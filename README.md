@@ -74,6 +74,8 @@ The overall workflow is as follows:
 
 ![The overall process of InteDisUX](res/InteDisUX_process.png)
 
+**Figure 1.** The overall process of InteDisUX.
+
 The input to the algorithm consists of:
 - A time series instance $x$.
 - A trained deep learning classification model $F$.
@@ -209,6 +211,8 @@ For the three-segment example illustrated in Figure 2 (page 4):
 
 ![Discrimination gain calculation process](res/Discrimination_gain_calculation_process.png)
 
+**Figure 2.** Discrimination gain calculation.
+
 $$
 DG =
 \frac{1}{2}
@@ -250,6 +254,8 @@ where:
 Faithfulness Gain measures the improvement in this score resulting from a candidate merge. The following figure illustrates this evaluation procedure:
 
 ![Faithfulness score calculation process](res/Faithfulness_score_calculation_process.png)
+
+**Figure 3.** Faithfulness score calculation.
 
 **C. Greedy Selection**
 
@@ -346,19 +352,162 @@ This follows from the additive property of Integrated Gradients.
 
 Consequently, the algorithm does not need to calculate Integrated Gradients again after every merge. It can reuse the scores calculated during initialization.
 
+### 2.2.4. Points the paper leaves open
+
+The main text leaves the following points open. We did not obtain any supplementary material. Every choice below is a config value or is isolated in one function.
+
+**Table 1.** Unclear points and how they were interpreted.
+
+| Unclear in the paper | My interpretation |
+|---|---|
+| Initial number of segments `Ns` | 10, plus a sweep over 4–12. If `T` is not divisible by `Ns`, segment lengths differ by at most one. |
+| IG baseline, number of steps, output | All-zero series, 50 steps (midpoint rule), softmax probability of the **predicted** class. |
+| Point sets of the Hausdorff distance | The values of each segment as a 1-D set; symmetric Hausdorff distance. Two time-aware variants are available. |
+| Scope of the discrimination gain | Local, as drawn in Fig. 2: mean distance over segments `i-1 … i+2` after the merge minus before. At the ends only existing neighbours are used. |
+| Faithfulness gain | Faithfulness of the candidate set minus faithfulness of the current set. |
+| Class used in faithfulness | Ground truth, as the text says. Note that the explainer therefore uses the test label. |
+| "Most important" segment | Largest absolute score. |
+| Selection and stopping | Keep candidates with both gains ≥ 0, take the largest discrimination gain, stop when none is left or 2 segments remain. |
+| Score of a merged segment | Sum of the two scores (superadditivity with equality). |
+| Faithfulness metric | `p_y(x) − p_y(x_reversed)`, signed, averaged over test series. The LIMESegment repository instead computes (in its default mode) the share of unchanged predictions. |
+| Robustness metric | As in the LIMESegment code: add N(0, 0.1) noise and check that the `argsort` of the segment scores is identical. A changed number of segments counts as a mismatch. |
+| Number of LIMESegment segments | 2 change points (3 segments) as stated in the paper; the repository default is 3. |
+| Neves / Guillemé baselines | 10 equal segments, 100 samples, ridge regression, following the LIMESegment repository. |
+| `±` in Table 1 | Standard deviation across classifiers, after averaging over seeds. |
+
 # 3. Experiments and results
+
 
 ## 3.1. Experimental setup
 
-Describe the setup of the original paper and whether you changed any settings.
+**Table 2.** Setup of the paper and of this re-implementation.
+
+| | Original paper | This re-implementation |
+|---|---|---|
+| Datasets | 12 UCR datasets | ECG200 only (100 train, 100 test, length 96, 2 classes) |
+| Classifiers | CNN, Transformer, FC, Dense-FCN, LSTM-FCN | CNN, LSTM-FCN |
+| Architectures | given in the supplement (not obtained) | CNN: 3 × Conv1d(64, k=3)+BN+ReLU, global average pooling. LSTM-FCN: LSTM(8, dropout 0.8) with dimension shuffle + FCN 128/256/128 (k=8/5/3) |
+| Training | not stated in the main text | Adam, lr 1e-3, batch 16, ≤ 200 epochs, early stopping (patience 50) on a stratified 20 % validation split |
+| Preprocessing | not stated in the main text | per-series z-normalisation |
+| Seeds | not stated in the main text | 0, 1, 2 (split, initialisation, sampling, noise) |
+| Explainers | Neves, Guillemé, LIMESegment, InteDisUX; ablations SIGSegment, DisSIGSegment | the same six |
+| Metrics | faithfulness, robustness | the same |
+
+Deviations from the LIMESegment repository: the last time step is perturbed too, the equal-segment baselines use exactly 10 segments, and all code is rewritten in PyTorch / NumPy.
 
 ## 3.2. Running the code
 
-Explain your code & directory structure and how other people can run it.
+```
+configs/
+  ecg200.yaml          main experiment (all settings)
+  paper_results.yaml   Table 1 of the paper, for the comparison
+intedisux/
+  config.py  data.py  models.py  train.py
+  explain/
+    sig.py             Integrated Gradients and SIG
+    gains.py           discrimination gain, segment reversal
+    intedisux.py       greedy merging (also DisSIGSegment)
+    segmentation.py    NNSegment
+    lime.py            Neves, Guillemé, LIMESegment
+    registry.py        one entry point for all methods
+  metrics.py  evaluate.py  report.py
+main.py                entry point
+res/                   figures used in this report
+data/raw/<dataset>/    downloaded UCR files
+results/<experiment>/  checkpoints, explanations, sweep, tables.md, config_used.yaml
+```
+
+Install (Python 3.12; install the torch build for your GPU first):
+
+```
+pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements.txt
+```
+
+Run:
+
+```
+python main.py --config configs/ecg200.yaml
+```
+
+Single steps: `--step download | train | explain | sweep | report`. Explanation results are reused when the settings are unchanged, so an interrupted run can be restarted. Changes to the *code* are not detected: delete the `explanations/` and `sweep/` folders after editing an explainer.
+
+To add a dataset, append its UCR name to `data.datasets`. To add a classifier, register a class in `intedisux/models.py` and list it under `models`.
 
 ## 3.3. Results
 
-Present your results and compare them to the original paper. Please number your figures & tables as if this is a paper.
+All numbers below come from `python main.py --config configs/ecg200.yaml` (ECG200, full test set of 100 series, 3 seeds). They are also written to `results/ecg200/tables.md`.
+
+### Classifiers
+
+**Table 3.** Test accuracy of the classifiers (mean ± std over seeds).
+
+| Dataset | Model | Accuracy |
+|---|---|---|
+| ECG200 | CNN | 0.800 ± 0.029 |
+| ECG200 | LSTM-FCN | 0.823 ± 0.021 |
+
+The classifiers reach 0.94–1.00 training accuracy but only 0.80–0.83 test accuracy. The validation split has just 20 series, so early stopping is noisy. The paper's accuracies are not in the main text, so this cannot be compared.
+
+### Comparison with the paper
+
+The comparison uses the four methods of Table 1 in the paper. The paper reports only the average over its five classifiers; we have two, so the averages are not directly comparable.
+
+**Table 4.** Faithfulness (higher is better), per classifier and averaged, next to Table 1 of the paper.
+
+| Dataset | Method | CNN | LSTM-FCN | Mean ± std | Paper (5 classifiers) |
+|---|---|---|---|---|---|
+| ECG200 | N (Neves et al.) | 0.035 | 0.211 | 0.123 ± 0.088 | 0.217 ± 0.146 |
+| ECG200 | G (Guilleme et al.) | 0.013 | 0.225 | 0.119 ± 0.106 | 0.137 ± 0.088 |
+| ECG200 | LIMESegment | 0.035 | 0.158 | 0.097 ± 0.061 | 0.179 ± 0.108 |
+| ECG200 | InteDisUX | 0.194 | 0.413 | 0.304 ± 0.109 | 0.666 ± 0.086 |
+
+**Table 5.** Robustness (higher is better), per classifier and averaged, next to Table 1 of the paper.
+
+| Dataset | Method | CNN | LSTM-FCN | Mean ± std | Paper (5 classifiers) |
+|---|---|---|---|---|---|
+| ECG200 | N (Neves et al.) | 0.290 | 0.247 | 0.268 ± 0.022 | 0.292 ± 0.279 |
+| ECG200 | G (Guilleme et al.) | 0.020 | 0.000 | 0.010 ± 0.010 | 0.090 ± 0.050 |
+| ECG200 | LIMESegment | 0.567 | 0.613 | 0.590 ± 0.023 | 0.780 ± 0.110 |
+| ECG200 | InteDisUX | 0.333 | 0.310 | 0.322 ± 0.012 | 0.622 ± 0.117 |
+
+**What agrees with the paper (ECG200)**
+
+- InteDisUX has the highest faithfulness for both classifiers (mean 0.304; the next best of the four methods is 0.123).
+- InteDisUX is less robust than LIMESegment, as in the paper's ECG200 row.
+- The final number of segments differs between series.
+- A larger `Ns` tends to raise faithfulness and lower robustness: from `Ns` = 4 to 12, mean faithfulness goes from 0.248 to 0.339 and robustness from 0.585 to 0.307 (the paper shows this analysis on Yoga).
+
+**What does not agree**
+
+- The InteDisUX faithfulness is less than half of the paper's value (0.304 vs 0.666), and its robustness about half (0.322 vs 0.622).
+
+Possible reasons, none of them verified: different architectures and training, fewer classifiers, another `Ns`, IG baseline or Hausdorff definition, or a different treatment of changing segment counts in the robustness metric. With two classifiers and one dataset the `±` values are large and differences of a few hundredths should not be interpreted.
+
+### Ablation study
+
+SIGSegment uses the LIMESegment segments with SIG scores. DisSIGSegment is InteDisUX without the faithfulness gain.
+
+- InteDisUX is more faithful than DisSIGSegment (0.304 vs 0.118), so the faithfulness gain matters.
+- SIGSegment is barely more faithful than LIMESegment (0.102 vs 0.097), and DisSIGSegment (0.118) only slightly better than both.
+- InteDisUX is the least robust of these four variants (0.322; LIMESegment 0.590, SIGSegment 0.645, DisSIGSegment 0.678).
+
+### Caveats about the metrics
+
+**Degenerate LIME explanations inflate robustness.** 26–35 % of the LIMESegment and Neves explanations have all-zero scores (Table 6), which happens when the perturbed samples do not change the predicted class. Two all-zero explanations always have the same ranking. LIMESegment's robustness is 0.92–0.98 on all-zero explanations but only 0.38–0.46 on the others; for Neves it is 0.84–0.94 versus 0.00.
+
+**Table 6.** Diagnostics of the explanations (mean over seeds).
+
+| Dataset | Model | Method | All-zero scores (%) | Segments | Seconds per instance |
+|---|---|---|---|---|---|
+| ECG200 | CNN | N (Neves et al.) | 34.3 | 10.00 | 0.008 |
+| ECG200 | CNN | G (Guilleme et al.) | 5.3 | 10.00 | 0.008 |
+| ECG200 | CNN | LIMESegment | 34.7 | 3.00 | 0.707 |
+| ECG200 | CNN | InteDisUX | 0.0 | 4.21 | 0.045 |
+| ECG200 | LSTM-FCN | N (Neves et al.) | 26.3 | 10.00 | 0.008 |
+| ECG200 | LSTM-FCN | G (Guilleme et al.) | 0.0 | 10.00 | 0.009 |
+| ECG200 | LSTM-FCN | LIMESegment | 29.3 | 3.00 | 0.619 |
+| ECG200 | LSTM-FCN | InteDisUX | 0.0 | 4.51 | 0.048 |
 
 # 4. Conclusion
 

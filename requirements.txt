@@ -1,0 +1,12 @@
+# Python 3.12. Install torch for your CUDA version first, e.g.
+#   pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu128
+torch>=2.2
+numpy==1.26.4
+scipy==1.14.1
+pandas==2.2.3
+scikit-learn==1.5.2
+matplotlib==3.9.2
+PyYAML==6.0.2
+stumpy==1.14.1
+numba==0.68.1
+fastdtw==0.3.4
